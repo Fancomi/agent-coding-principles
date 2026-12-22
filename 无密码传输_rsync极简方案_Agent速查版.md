@@ -1,8 +1,7 @@
 # 无密码传输：rsync 极简方案（Agent 速查版）
 
-> 面向对象：**开发机 / 本地 Mac / 集群上的任意 Agent**，看完即可直接执行。
-> 原理：rsync daemon 使用**自定义端口（8022）和密码文件**，完全绕过 SSH 系统密码。
-> 文中 `myuser`、`mypass123`、`DEV_IP` 均为占位符，执行前替换为实际值。
+> 适用于已获授权的开发机、本地 Mac 和集群。rsync daemon 使用独立的密码文件，免交互输入不等于无认证，也不提供传输加密。
+> `myuser` 和 `DEV_IP` 是占位符。按[《Git 提交与隐私保护》](Git提交与隐私保护.md)处理凭据：由管理员或密钥管理工具在仓库和共享目录之外预置口令文件，创建时即限定为仅属主可读写（`600`）。不要把口令填进命令、文档、会话或日志。
 
 ---
 
@@ -53,9 +52,10 @@ auth users = myuser
 hosts allow = *
 EOF
 
-# 3. 设置用户名和密码（自定义）
-echo "myuser:mypass123" > $RCONF/rsyncd.passwd
-chmod 600 $RCONF/rsyncd.passwd
+# 3. 服务端口令文件每行格式为 用户名:口令，用户名与 auth users 一致
+passfile="$RCONF/rsyncd.passwd"
+[[ -f "$passfile" && ! -L "$passfile" && -O "$passfile" && -s "$passfile" ]] || exit 1
+chmod 600 "$passfile" || exit 1
 chmod 777 $RDATA/
 
 # 4. 启动服务（必须用绝对路径，不能用 ~）
@@ -75,9 +75,10 @@ crontab -l | tail -1
 ## 2. 发送端配置（集群 / 本地 Mac，做一次）
 
 ```bash
-# 只存密码，不含用户名
-echo "mypass123" > "$HOME/rsync_client.passwd"
-chmod 600 "$HOME/rsync_client.passwd"
+# 发送端预置同一口令，只存口令本身，不含用户名
+passfile="$HOME/rsync_client.passwd"
+[[ -f "$passfile" && ! -L "$passfile" && -O "$passfile" && -s "$passfile" ]] || exit 1
+chmod 600 "$passfile" || exit 1
 ```
 
 ---
@@ -106,7 +107,7 @@ pull results/ ./local/   # 从开发机拉
 ## 4. 踩坑清单（Agent 执行前必读）
 
 1. **`~` 不展开**：`--password-file=~/...`、配置文件和启动命令里都不要用 `~`，一律 `$HOME` 或绝对路径。
-2. **密码文件权限**：服务端 `rsyncd.passwd`（`用户名:密码`）与客户端 `rsync_client.passwd`（只含密码）都要 `chmod 600`；客户端密码文件**不含用户名**。
+2. **密码文件权限**：两端都用 Bash 检查口令文件是当前用户拥有的非空普通文件，拒绝符号链接，权限收紧为 `600`。不输出文件内容。
 3. **客户端类型决定写法**：openrsync 必须用 `rsync://myuser@IP:8022/data/`；GNU rsync 用 `--port=8022` + `myuser@IP::data/`。先 `rsync --version` 再选，**两种写法不要混用**。
 4. **端口**：统一 `8022`；启动后 `ss -tlnp | grep 8022` 验证监听。
 5. **数据目录**：`$RDATA/` 权限 `777`，传输目标为 `::data/`（对应配置中的 `[data]`）。
